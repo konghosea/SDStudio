@@ -309,34 +309,90 @@ export class BackupService {
   }
 
   // 폴더와 그 안의 프로젝트를 모두 삭제(프로젝트는 휴지통으로 이동, 복구 가능).
-  // 핵심: 프로젝트를 먼저 미분류(루트)로 옮긴 뒤 삭제해야 .deleted 가 루트에 생겨
-  //       폴더 디렉터리 제거(deleteDir) 후에도 휴지통에 보존된다.
+  // 구 배치에서는 .deleted 를 폴더 밖(미분류 루트)에 만든 뒤 폴더를 지워야 하므로
+  // 프로젝트를 루트로 옮긴 다음 삭제한다. 단, ResourceSyncService.delete()는
+  // "로드된 인스턴스"만 지우므로 반드시 먼저 get()으로 로드해야 한다.
+  // 삭제가 실패하면 미분류에 고아로 남기지 않도록 원래 폴더로 되돌린다.
   async deleteFolderWithProjects(folder: string) {
     const names = sessionService.getProjectsInFolder(folder);
+    const originalFolders = new Map(
+      names.map((name) => [name, sessionService.getFolderOf(name)] as const),
+    );
     appState.setProgressDialog({ text: '프로젝트 삭제중..', done: 0, total: names.length });
+
     let done = 0;
+    let deleted = 0;
+    const failed: string[] = [];
+
     for (const name of names) {
+      const originalFolder = originalFolders.get(name) ?? null;
       try {
+        const session = await sessionService.get(name);
+        if (!session) throw new Error('프로젝트를 불러올 수 없습니다.');
+
         await sessionService.moveToFolder(name, null);
+        if (sessionService.getFolderOf(name) !== null) {
+          throw new Error('프로젝트를 미분류로 이동하지 못했습니다.');
+        }
+
         await sessionService.delete(name);
+
+        // delete()는 교차창 잠금 등에서 조용히 return 할 수 있으므로 실제 목록에서
+        // 사라졌는지 확인한다. 남아 있으면 실패로 취급하고 원래 위치로 복구한다.
+        if (sessionService.list().includes(name)) {
+          throw new Error('프로젝트 삭제가 완료되지 않았습니다.');
+        }
+        deleted++;
       } catch (e) {
         console.error('폴더 일괄 삭제 실패:', name, e);
+        failed.push(name);
+
+        // 이동까지만 성공하고 삭제가 실패한 경우 미분류에 남지 않게 복구.
+        try {
+          if (
+            sessionService.list().includes(name) &&
+            sessionService.getFolderOf(name) === null &&
+            originalFolder !== null
+          ) {
+            await sessionService.moveToFolder(name, originalFolder);
+          }
+        } catch (restoreError) {
+          console.error('폴더 일괄 삭제 실패 후 원위치 복구 실패:', name, restoreError);
+        }
       }
       appState.setProgressDialog({ text: '프로젝트 삭제중..', done: ++done, total: names.length });
     }
-    try {
-      await sessionService.deleteFolder(folder);
-    } catch (e) {
-      // 폴더 안에 프로젝트가 모두 빠졌으면 빈 디렉터리만 제거됨
+
+    // 실패한 프로젝트가 있으면 그 프로젝트가 들어 있는 폴더 구조는 보존한다.
+    // 전부 삭제된 경우에만 폴더 자체를 제거한다.
+    if (failed.length === 0) {
+      try {
+        await sessionService.deleteFolder(folder);
+      } catch (e) {
+        console.error('프로젝트 삭제 후 폴더 제거 실패:', folder, e);
+      }
     }
-    // 현재 열린 프로젝트가 삭제 대상이었다면 해제
-    if (appState.curSession && names.includes(appState.curSession.name)) {
+
+    // 현재 열린 프로젝트가 실제로 삭제됐다면 해제
+    if (
+      appState.curSession &&
+      names.includes(appState.curSession.name) &&
+      !sessionService.list().includes(appState.curSession.name)
+    ) {
       appState.curSession = undefined;
     }
+
     appState.setProgressDialog(undefined);
-    appState.pushMessage(
-      `폴더 "${folder}"와 ${names.length}개 프로젝트를 삭제했습니다. (휴지통에서 복구 가능)`,
-    );
+
+    if (failed.length === 0) {
+      appState.pushMessage(
+        `폴더 "${folder}"와 ${deleted}개 프로젝트를 삭제했습니다. (휴지통에서 복구 가능)`,
+      );
+    } else {
+      appState.pushMessage(
+        `${deleted}개 프로젝트 삭제 완료 · ${failed.length}개 실패 (실패 항목은 원래 폴더에 유지)`,
+      );
+    }
   }
 
   folderBackupMenu(folder: string) {
