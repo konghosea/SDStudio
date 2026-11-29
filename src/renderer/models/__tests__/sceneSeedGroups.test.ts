@@ -37,11 +37,11 @@ describe('sceneSeedGroups', () => {
     expect(resolveSceneSeed(scene, null)).toBeUndefined();
   });
 
-  it('그룹 시드가 공통 시드보다 우선한다', () => {
+  it('공통 시드가 그룹 시드보다 우선한다', () => {
     const { session, scenes } = makeSession('a', 'b');
     const group = createSceneSeedGroup(session, scenes)!;
     expect(setSceneSeedGroupSeed(session, group.id, 987654321)).toBe(true);
-    expect(resolveSceneSeed(scenes[0], 123)).toBe(987654321);
+    expect(resolveSceneSeed(scenes[0], 123)).toBe(123);
     expect(resolveSceneSeed(scenes[1], null)).toBe(987654321);
   });
 
@@ -49,7 +49,8 @@ describe('sceneSeedGroups', () => {
     const { session, scenes } = makeSession('a', 'b');
     const group = createSceneSeedGroup(session, scenes)!;
     expect(setSceneSeedGroupSeed(session, group.id, 0)).toBe(true);
-    expect(resolveSceneSeed(scenes[0], 123)).toBe(0);
+    expect(resolveSceneSeed(scenes[0], null)).toBe(0);
+    expect(resolveSceneSeed(scenes[0], 123)).toBe(123);
   });
 
   it('그룹 삭제 후 표기 문자를 A부터 자동으로 다시 붙인다', () => {
@@ -82,6 +83,19 @@ describe('sceneSeedGroups', () => {
     expect(readSceneSeedGroup(restored)).toEqual(readSceneSeedGroup(scenes[0]));
   });
 
+  it('씬 전용 프롬프트와 시드를 JSON 라운드트립에서 보존한다', () => {
+    const scene = new Scene();
+    scene.sceneSuperPrompt = 'super';
+    scene.sceneCharacterPromptAppend = 'char+';
+    scene.sceneCharacterUCAppend = 'char-';
+    scene.sceneSeed = 0;
+    const restored = Scene.fromJSON(scene.toJSON());
+    expect(restored.sceneSuperPrompt).toBe('super');
+    expect(restored.sceneCharacterPromptAppend).toBe('char+');
+    expect(restored.sceneCharacterUCAppend).toBe('char-');
+    expect(restored.sceneSeed).toBe(0);
+  });
+
   it('손상된 메타와 범위 밖 시드는 무시한다', () => {
     const scene = new Scene();
     scene.meta.set('__sdstudioSceneSeedGroupV1', {
@@ -103,18 +117,20 @@ describe('sceneSeedGroups', () => {
 });
 
 describe('씬 전용 시드 우선순위(2026-09-26)', () => {
-  it('씬 전용 시드 → 그룹 시드 → 공통 시드 → 랜덤 순', () => {
+  it('공통 시드 → 씬 기본 시드 → 그룹 시드 → 랜덤 순', () => {
     const { session, scenes } = makeSession('a', 'b');
     const group = createSceneSeedGroup(session, scenes)!;
     setSceneSeedGroupSeed(session, group.id, 777);
     scenes[0].sceneSeed = 42;
-    expect(resolveSceneSeed(scenes[0], 123)).toBe(42);
-    expect(resolveSceneSeed(scenes[1], 123)).toBe(777);
+    expect(resolveSceneSeed(scenes[0], 123)).toBe(123);
+    expect(resolveSceneSeed(scenes[0], null)).toBe(42);
+    expect(resolveSceneSeed(scenes[0], 0)).toBe(0);
+    expect(resolveSceneSeed(scenes[1], null)).toBe(777);
     scenes[0].sceneSeed = undefined;
-    expect(resolveSceneSeed(scenes[0], 123)).toBe(777);
+    expect(resolveSceneSeed(scenes[0], null)).toBe(777);
     const lone = new Scene();
     lone.sceneSeed = 5;
-    expect(resolveSceneSeed(lone, 123)).toBe(5);
+    expect(resolveSceneSeed(lone, null)).toBe(5);
     lone.sceneSeed = undefined;
     expect(resolveSceneSeed(lone, 123)).toBe(123);
     expect(resolveSceneSeed(lone, null)).toBeUndefined();

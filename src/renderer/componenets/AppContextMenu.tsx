@@ -27,7 +27,7 @@ import {
 } from '../models';
 import { appState } from '../models/AppService';
 import { dataUriToBase64, deleteImageFiles } from '../models/ImageService';
-import { setImageFavorites } from '../models/imageStateUndo';
+import { setImageFavorites, setFavoritesInScenes } from '../models/imageStateUndo';
 import { IMAGE_RETENTION_DAYS, SCENE_RETENTION_DAYS } from '../models/TrashService';
 import {
   batchResultLine,
@@ -48,6 +48,7 @@ import {
   genericSceneFromJSON,
   GallaryImageContextAlt,
   GenericScene,
+  Scene,
   HistoryImageContextAlt,
   SDJob,
 } from '../models/types';
@@ -64,6 +65,7 @@ import {
   dissolveSceneSeedGroup,
   getSceneSeedGroupInfo,
   listSceneSeedGroups,
+  MAX_NAI_SEED,
   removeScenesFromSeedGroups,
 } from '../models/sceneSeedGroups';
 import type { SeedGroupScene, SeedGroupSceneKind } from '../models/sceneSeedGroups';
@@ -82,7 +84,7 @@ import {
 } from '../models/deleteUndo';
 import { UNDO_TEXT } from '../models/undoService';
 import { suggestFolderCopyName } from '../models/nameInput';
-import { editSeedGroups } from '../models/sceneFieldUndo';
+import { editSeedGroups, editScenesFields } from '../models/sceneFieldUndo';
 import {
   copyScenesToProjectFlow,
   defaultSceneCopyDeps,
@@ -116,6 +118,82 @@ export const AppContextMenu = observer(() => {
   };
   // 메뉴 라벨 수: 우클릭한 씬 종류와 일치하는 선택만 센다
   const selCount = appState.selectedSceneCount(appState.contextSceneType);
+
+  const selectedNormalScenes = (fallback: GenericScene): Scene[] =>
+    selectedSeedGroupScenes('scene', fallback).filter((scene): scene is Scene => scene.type === 'scene');
+
+  const setLatestImagesAsFavorites = async (ctx: SceneContextAlt) => {
+    const session = appState.curSession;
+    if (!session || ctx.scene.type !== 'scene') return;
+    const scenes = selectedNormalScenes(ctx.scene);
+    await imageService.refreshBatch(session);
+    const plans: { scene: Scene; filenames: string[]; on: boolean }[] = [];
+    let applied = 0;
+    for (const scene of scenes) {
+      const outputs = imageService.getOutputs(session, scene);
+      const latest = outputs[outputs.length - 1];
+      if (!latest) continue;
+      plans.push({ scene, filenames: scene.mains.filter((name) => name !== latest), on: false });
+      plans.push({ scene, filenames: [latest], on: true });
+      applied++;
+    }
+    setFavoritesInScenes(session, plans, '씬 최신 이미지 즐겨찾기 지정');
+    appState.pushMessage(`${applied}개 씬 최신 이미지 즐겨찾기 지정 · ${scenes.length - applied}개 이미지 없음`);
+  };
+
+  const clearSelectedSceneFavorites = (ctx: SceneContextAlt) => {
+    const session = appState.curSession;
+    if (!session || ctx.scene.type !== 'scene') return;
+    const scenes = selectedNormalScenes(ctx.scene);
+    const count = setFavoritesInScenes(session, scenes.map((scene) => ({
+      scene, filenames: [...scene.mains], on: false,
+    })), '선택한 씬 즐겨찾기 전부 해제');
+    appState.pushMessage(`즐겨찾기 ${count}개 해제`);
+  };
+
+  const setSceneSeedsFromLatestFavorites = async (ctx: SceneContextAlt) => {
+    const session = appState.curSession;
+    if (!session || ctx.scene.type !== 'scene') return;
+    const scenes = selectedNormalScenes(ctx.scene);
+    await imageService.refreshBatch(session);
+    const seeds = new Map<Scene, number>();
+    appState.setProgressDialog({ text: '즐겨찾기 이미지 시드 읽는 중...', done: 0, total: scenes.length });
+    try {
+      for (let i = 0; i < scenes.length; i++) {
+        const scene = scenes[i];
+        try {
+          const latest = [...imageService.getOutputs(session, scene)].reverse().find((name) => scene.mains.includes(name));
+          if (!latest) continue;
+          const image = await imageService.fetchImage(imageService.getOutputDir(session, scene) + '/' + latest);
+          if (!image) continue;
+          const seed = (await extractPromptDataFromBase64(dataUriToBase64(image)))?.seed;
+          if (typeof seed === 'number' && Number.isInteger(seed) && seed >= 0 && seed <= MAX_NAI_SEED) seeds.set(scene, seed);
+        } catch (e) {
+          console.error('즐겨찾기 이미지 시드 등록 실패:', scene.name, e);
+        } finally {
+          appState.setProgressDialog({ text: '즐겨찾기 이미지 시드 읽는 중...', done: i + 1, total: scenes.length });
+        }
+      }
+      editScenesFields(session, [...seeds.keys()], ['sceneSeed'], '즐겨찾기 이미지 시드 등록', () => {
+        seeds.forEach((seed, scene) => { scene.sceneSeed = seed; });
+      });
+      if (seeds.size) sessionService.markDirty(session.name);
+      appState.pushMessage(`${seeds.size}개 씬 기본 시드 등록 · ${scenes.length - seeds.size}개 건너뜀`);
+    } finally {
+      appState.setProgressDialog(undefined);
+    }
+  };
+
+  const clearSelectedSceneSeeds = (ctx: SceneContextAlt) => {
+    const session = appState.curSession;
+    if (!session || ctx.scene.type !== 'scene') return;
+    const scenes = selectedNormalScenes(ctx.scene).filter((scene) => scene.sceneSeed !== undefined);
+    editScenesFields(session, scenes, ['sceneSeed'], '선택한 씬 기본 시드 해제', () => {
+      scenes.forEach((scene) => { scene.sceneSeed = undefined; });
+    });
+    if (scenes.length) sessionService.markDirty(session.name);
+    appState.pushMessage(`${scenes.length}개 씬 기본 시드 해제`);
+  };
 
   const configureSceneSeedGroup = async (ctx: SceneContextAlt) => {
     const session = appState.curSession;
@@ -589,6 +667,14 @@ export const AppContextMenu = observer(() => {
           appState.selectedSceneCount(ctx.scene.type) > 0,
         );
       }
+    } else if (id === 'latest-image-favorite') {
+      void setLatestImagesAsFavorites(ctx);
+    } else if (id === 'clear-scene-favorites') {
+      clearSelectedSceneFavorites(ctx);
+    } else if (id === 'favorite-seed-to-scene') {
+      void setSceneSeedsFromLatestFavorites(ctx);
+    } else if (id === 'scene-seed-clear') {
+      clearSelectedSceneSeeds(ctx);
     } else if (id === 'seed-group-set') {
       void configureSceneSeedGroup(ctx);
     } else if (id === 'seed-group-remove') {
@@ -1115,6 +1201,27 @@ export const AppContextMenu = observer(() => {
           </Item>
         )}
         <Separator />
+        {appState.contextSceneType === 'scene' && (
+          <Item id="latest-image-favorite" onClick={handleSceneItemClick}>
+            <MenuItemLabel>{selCount > 0 ? `선택한 씬 최신 이미지를 즐겨찾기로 지정 (${selCount})` : '최신 이미지를 즐겨찾기로 지정'}</MenuItemLabel>
+          </Item>
+        )}
+        {appState.contextSceneType === 'scene' && (
+          <Item id="clear-scene-favorites" onClick={handleSceneItemClick}>
+            <MenuItemLabel>{selCount > 0 ? `선택한 씬 즐겨찾기 전부 해제 (${selCount})` : '현재 씬 즐겨찾기 전부 해제'}</MenuItemLabel>
+          </Item>
+        )}
+        {appState.contextSceneType === 'scene' && (
+          <Item id="favorite-seed-to-scene" onClick={handleSceneItemClick}>
+            <MenuItemLabel>{selCount > 0 ? `선택한 씬 즐겨찾기 최신 이미지 시드 등록 (${selCount})` : '즐겨찾기 최신 이미지의 시드를 기본 시드로 등록'}</MenuItemLabel>
+          </Item>
+        )}
+        {appState.contextSceneType === 'scene' && (
+          <Item id="scene-seed-clear" onClick={handleSceneItemClick}>
+            <MenuItemLabel>{selCount > 0 ? `선택한 씬 기본 시드 해제 (${selCount})` : '현재 씬 기본 시드 해제'}</MenuItemLabel>
+          </Item>
+        )}
+        {appState.contextSceneType === 'scene' && <Separator />}
         {/* 시드 그룹은 다른 화면에도 아이콘이 없다 → 빈 칸 */}
         {selCount > 1 && (
           <Item id="seed-group-set" onClick={handleSceneItemClick}>

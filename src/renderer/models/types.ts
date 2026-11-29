@@ -333,7 +333,10 @@ export interface IScene extends IAbstractScene {
   sceneCharacterPromptMode?: 'base' | 'mix' | 'scene'; // 기본/역할 혼합/씬 전용
   sceneCharacterUC?: string; // 씬 전용 캐릭터 네거티브 프롬프트
   sceneUC?: string; // 씬 전용 네거티브 프롬프트 (생성 시 네거티브 뒤에 붙임)
-  sceneSeed?: number; // 씬 전용 시드(2026-09-26) — 있으면 그룹 시드·프롬프트 시드보다 우선. 없으면 키 자체를 생략
+  sceneSuperPrompt?: string;
+  sceneCharacterPromptAppend?: string;
+  sceneCharacterUCAppend?: string;
+  sceneSeed?: number; // 공통 시드가 비어 있을 때 사용하는 씬 기본 시드
 }
 
 export class Scene extends AbstractScene implements IScene {
@@ -345,7 +348,10 @@ export class Scene extends AbstractScene implements IScene {
   @observable accessor sceneCharacterPromptMode: 'base' | 'mix' | 'scene' | undefined = undefined;
   @observable accessor sceneCharacterUC: string = ''; // 씬 전용 캐릭터 네거티브 프롬프트
   @observable accessor sceneUC: string = ''; // 씬 전용 네거티브 프롬프트 (생성 시 네거티브 뒤에 붙임)
-  @observable accessor sceneSeed: number | undefined = undefined; // 씬 전용 시드(2026-09-26)
+  @observable accessor sceneSuperPrompt: string = '';
+  @observable accessor sceneCharacterPromptAppend: string = '';
+  @observable accessor sceneCharacterUCAppend: string = '';
+  @observable accessor sceneSeed: number | undefined = undefined;
 
   static fromJSON(json: IScene): Scene {
     const scene = new Scene();
@@ -367,6 +373,9 @@ export class Scene extends AbstractScene implements IScene {
       : undefined;
     scene.sceneCharacterUC = json.sceneCharacterUC || '';
     scene.sceneUC = json.sceneUC || '';
+    scene.sceneSuperPrompt = typeof json.sceneSuperPrompt === 'string' ? json.sceneSuperPrompt : '';
+    scene.sceneCharacterPromptAppend = typeof json.sceneCharacterPromptAppend === 'string' ? json.sceneCharacterPromptAppend : '';
+    scene.sceneCharacterUCAppend = typeof json.sceneCharacterUCAppend === 'string' ? json.sceneCharacterUCAppend : '';
     // 부스트 내부 표식(D8) — Object.assign 으로 들어온 원본을 정리(손상 값·빈 맵은 없음으로)
     scene.imageAccounts = normalizeImageAccounts(json.imageAccounts);
     // 씬 전용 시드: 0~2^32-1 정수만 인정, 그 외(문자열·음수·소수·없음)는 미설정으로(구 데이터·손상 JSON 자가치유)
@@ -389,6 +398,9 @@ export class Scene extends AbstractScene implements IScene {
       sceneCharacterPromptMode: this.sceneCharacterPromptMode,
       sceneCharacterUC: this.sceneCharacterUC,
       sceneUC: this.sceneUC,
+      sceneSuperPrompt: this.sceneSuperPrompt,
+      sceneCharacterPromptAppend: this.sceneCharacterPromptAppend,
+      sceneCharacterUCAppend: this.sceneCharacterUCAppend,
       ...(this.sceneSeed !== undefined ? { sceneSeed: this.sceneSeed } : {}),
     };
   }

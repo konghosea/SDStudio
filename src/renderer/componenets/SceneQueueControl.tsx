@@ -587,6 +587,11 @@ export const SceneCell = observer(
         ? scene.mains.includes(outputs[previewIndex])
         : scene.mains.length > 0;
 
+    const currentDisplayedFilename = () =>
+      previewIndex >= 0 && previewIndex < totalImages
+        ? outputs[previewIndex]
+        : (scene.mains[0] ?? outputs[0]);
+
     const isInputFocusedLocal = useCallback(() => {
       const el = document.activeElement;
       if (!el) return false;
@@ -641,8 +646,8 @@ export const SceneCell = observer(
         } else if (e.key === 'f' || e.key === 'F') {
           e.preventDefault();
           e.stopPropagation();
-          if (previewIndex < 0 || previewIndex >= totalImages) return;
-          const filename = outputs[previewIndex];
+          const filename = currentDisplayedFilename();
+          if (!filename) return;
           toggleImageFavorite(curSession!, scene, filename);
         }
       };
@@ -677,8 +682,8 @@ export const SceneCell = observer(
             prev < 0 || prev >= totalImages - 1 ? 0 : prev + 1,
           );
         } else if (detail.action === 'fav') {
-          if (previewIndex < 0 || previewIndex >= totalImages) return;
-          const filename = outputs[previewIndex];
+          const filename = currentDisplayedFilename();
+          if (!filename) return;
           toggleImageFavorite(curSession!, scene, filename);
         }
       };
@@ -956,6 +961,23 @@ export const SceneCell = observer(
     );
     // 시드 그룹 배지 — 이미지생성 씬·변형 씬 공통(2026-11-03). 변형 카드는 연필·조합 토글이 없고 R 만 right-1 top-1 이라
     // 배지(right-9/right-10 top-1)와 8px 간격이 그대로 유지된다.
+    const localSeedClearBadge =
+      scene.type === 'scene' && scene.sceneSeed !== undefined ? (
+        <Tooltip content={`씬 기본 시드 ${scene.sceneSeed} · 클릭해서 지우기`}>
+          <button type="button"
+            className={`absolute ${isMobile ? 'right-[4.75rem]' : 'right-[4.5rem]'} top-1 z-30 touch-hit w-7 h-7 p-0 rounded-full bg-black/55 hover:bg-red-600 text-white text-[10px] font-bold shadow clickable flex items-center justify-center`}
+            onClick={(event) => {
+              event.stopPropagation();
+              editSceneFields(curSession, scene, ['sceneSeed'], UNDO_TEXT.sceneSeed(scene.name), () => {
+                scene.sceneSeed = undefined;
+              });
+              sessionService.markDirty(curSession.name);
+            }}
+            onContextMenu={(event) => event.stopPropagation()}
+            aria-label="씬 기본 시드 지우기"
+          >S×</button>
+        </Tooltip>
+      ) : null;
     const seedGroupBadge = (
       <SceneSeedGroupBadge session={curSession} scene={scene} />
     );
@@ -1082,6 +1104,7 @@ export const SceneCell = observer(
             </div>
             <div className="relative">
               {seedGroupBadge}
+              {localSeedClearBadge}
               {combinationQuickToggle}
               <div
                 className={`relative image-cell overflow-hidden ${imageCellClass}`}
@@ -1159,6 +1182,7 @@ export const SceneCell = observer(
         >
           <div className="relative">
             {seedGroupBadge}
+              {localSeedClearBadge}
             {combinationQuickToggle}
             <div
               className={`relative image-cell overflow-hidden rounded-md ${imageCellClass}`}

@@ -136,7 +136,7 @@ export interface CharacterTarget {
   roleIndex?: number;
 }
 
-function resolveSceneCharacterEntries(
+function resolveSceneCharacterBaseEntries(
   preset: any,
   shared: any,
   scene: Scene,
@@ -201,6 +201,29 @@ function resolveSceneCharacterEntries(
         baseIndex: baseIndex >= 0 ? baseIndex : undefined,
       };
     }),
+  ];
+}
+
+// 추가 슬롯도 생성·조각 미리보기에서 동일한 기준 캐릭터 번호를 사용한다.
+const EXTRA_SCENE_CHARACTER_ID = '__scene_additional_character__';
+
+function resolveSceneCharacterEntries(preset: any, shared: any, scene: Scene): CharacterTarget[] {
+  const entries = resolveSceneCharacterBaseEntries(preset, shared, scene);
+  const prompt = (scene.sceneCharacterPromptAppend || '').trim();
+  if (!prompt) return entries;
+  return [
+    ...entries,
+    {
+      index: entries.length,
+      kind: 'base',
+      character: {
+        id: EXTRA_SCENE_CHARACTER_ID,
+        prompt,
+        uc: (scene.sceneCharacterUCAppend || '').trim(),
+        position: { x: 0.5, y: 0.5 },
+        enabled: true,
+      },
+    },
   ];
 }
 
@@ -274,6 +297,7 @@ export function variantCharacterContext(preset: any): PieceCharacterContext {
 
 /** 기준 캐릭터 출처 문구(표시용). 적용된 캐릭터 프리셋 이름은 character.fromPreset 으로 따로 표시한다. */
 export function characterTargetSourceText(target: CharacterTarget): string {
+  if (target.character.id === EXTRA_SCENE_CHARACTER_ID) return '씬 전용 추가 캐릭터';
   switch (target.kind) {
     case 'mix':
       return `혼합 · 기본 캐릭터 ${(target.baseIndex ?? target.index) + 1} + 씬 역할 ${(target.roleIndex ?? target.index) + 1}`;

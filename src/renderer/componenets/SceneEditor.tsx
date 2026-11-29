@@ -48,7 +48,7 @@ import { Resolution, resolutionMap } from '../backends/imageGen';
 import { FloatView } from './FloatView';
 import ModalOverlay from './ModalOverlay';
 import { CharacterPositionOverlay } from './CharacterPositionOverlay';
-import { isValidNaiSeed, MAX_NAI_SEED, SEED_INPUT_TEXT } from '../models/sceneSeedGroups';
+import { isValidNaiSeed, MAX_NAI_SEED } from '../models/sceneSeedGroups';
 import { PositionBackground, resolvePositionBackground } from '../models/characterPositionBackground';
 import { isV2 } from '../models/mobileV2';
 import { SCENE_ROLES_LEFT_COL_PX, sceneRolesPcLayout } from '../models/sceneRolesLayout';
@@ -222,7 +222,7 @@ const SceneSeedInput = ({
       className="gray-input flex-1 min-w-0 h-8 text-sm"
       disabled={disabled}
       value={text}
-      placeholder={SEED_INPUT_TEXT.placeholder}
+      placeholder="공통 시드가 비어 있을 때 사용"
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
@@ -269,6 +269,12 @@ interface BigPromptEditorProps {
   simplified?: boolean;
   getSceneUC?: () => string;
   setSceneUC?: (txt: string) => void;
+  sceneSuperPrompt?: string;
+  onSceneSuperPromptChange?: (txt: string) => void;
+  sceneCharacterPromptAppend?: string;
+  onSceneCharacterPromptAppendChange?: (txt: string) => void;
+  sceneCharacterUCAppend?: string;
+  onSceneCharacterUCAppendChange?: (txt: string) => void;
   /** 모바일 집중 모드(키보드가 떠 편집 중): 이미지·즐겨찾기·진행 막대 영역을 숨기고 편집기가 높이를 전부 쓴다(2026-09-26). */
   keyboardCompact?: boolean;
   /** 씬 전용 시드(단순 씬 에디터 전용, 2026-09-26). onSceneSeedChange 가 있을 때만 줄을 그린다. */
@@ -293,6 +299,12 @@ export const BigPromptEditor = observer(
     simplified,
     getSceneUC,
     setSceneUC,
+    sceneSuperPrompt,
+    onSceneSuperPromptChange,
+    sceneCharacterPromptAppend,
+    onSceneCharacterPromptAppendChange,
+    sceneCharacterUCAppend,
+    onSceneCharacterUCAppendChange,
     keyboardCompact,
     sceneSeed,
     onSceneSeedChange,
@@ -370,11 +382,22 @@ export const BigPromptEditor = observer(
             style={keyboardCompact ? { paddingBottom: KBD_CHIP_RESERVE_PX } : undefined}
             data-scene-prompt-column={keyboardCompact ? 'compact' : undefined}
           >
-            <div className="h-full flex flex-col p-2 gap-2 overflow-hidden">
+            <div className="h-full flex flex-col p-2 gap-2 overflow-auto">
+              {onSceneSuperPromptChange && (
+                <>
+                  <div className="flex-none font-bold text-sub">초상위 프롬프트 (이 씬에만 적용됨)</div>
+                  <div className="flex-none h-16 min-h-[4rem] overflow-hidden">
+                    <PromptEditTextArea disabled={editDisabled}
+                      value={sceneSuperPrompt ?? ''}
+                      onChange={onSceneSuperPromptChange}
+                    />
+                  </div>
+                </>
+              )}
               <div className="flex-none font-bold text-sub">
                 중간 프롬프트 (이 씬에만 적용됨)
               </div>
-              <div className="flex-[2] min-h-0 overflow-hidden">
+              <div className="flex-none h-24 min-h-[6rem] overflow-hidden">
                 <PromptEditTextArea
                   disabled={editDisabled}
                   onChange={setMiddlePrompt}
@@ -399,7 +422,7 @@ export const BigPromptEditor = observer(
                   <div className="flex-none font-bold text-sub">
                     씬 전용 네거티브 프롬프트 (이 씬에만 적용됨)
                   </div>
-                  <div className="flex-1 min-h-0 overflow-hidden">
+                  <div className="flex-none h-20 min-h-[5rem] overflow-hidden">
                     <PromptEditTextArea
                       disabled={editDisabled}
                       onChange={(t) => setSceneUC && setSceneUC(t)}
@@ -408,10 +431,32 @@ export const BigPromptEditor = observer(
                   </div>
                 </>
               )}
+              {onSceneCharacterPromptAppendChange && (
+                <>
+                  <div className="flex-none font-bold text-sub">추가 캐릭터 프롬프트 (별도 슬롯 · 이 씬에만 적용됨)</div>
+                  <div className="flex-none h-16 min-h-[4rem] overflow-hidden">
+                    <PromptEditTextArea disabled={editDisabled}
+                      value={sceneCharacterPromptAppend ?? ''}
+                      onChange={onSceneCharacterPromptAppendChange}
+                    />
+                  </div>
+                </>
+              )}
+              {onSceneCharacterUCAppendChange && !v5mSceneUcLocked && (
+                <>
+                  <div className="flex-none font-bold text-sub">추가 캐릭터 네거티브 프롬프트 (위 추가 슬롯에 적용됨)</div>
+                  <div className="flex-none h-16 min-h-[4rem] overflow-hidden">
+                    <PromptEditTextArea disabled={editDisabled}
+                      value={sceneCharacterUCAppend ?? ''}
+                      onChange={onSceneCharacterUCAppendChange}
+                    />
+                  </div>
+                </>
+              )}
               {onSceneSeedChange && (
                 // 씬 전용 시드(2026-09-26): 우선순위 씬 전용 → 그룹 → 프롬프트 → 랜덤(resolveSceneSeed)
                 <div className="flex-none flex items-center gap-2" data-scene-seed-row="">
-                  <span className="font-bold text-sub text-sm flex-none">씬 전용 시드</span>
+                  <span className="font-bold text-sub text-sm flex-none">씬별 기본 시드</span>
                   <SceneSeedInput value={sceneSeed} onChange={onSceneSeedChange} disabled={editDisabled} />
                 </div>
               )}
@@ -2195,6 +2240,24 @@ const SceneEditor = observer(({ scene, onClosed, onDeleted, initialTab }: Props)
       simplified={!legacyScene}
       getSceneUC={getSceneUC}
       setSceneUC={setSceneUC}
+      sceneSuperPrompt={scene.sceneSuperPrompt}
+      onSceneSuperPromptChange={(txt) => {
+        if (scene.sceneSuperPrompt === txt) return;
+        touchSceneFieldEdit(appState.curSession, scene, ['sceneSuperPrompt'], '씬 초상위 프롬프트');
+        scene.sceneSuperPrompt = txt;
+      }}
+      sceneCharacterPromptAppend={scene.sceneCharacterPromptAppend}
+      onSceneCharacterPromptAppendChange={(txt) => {
+        if (scene.sceneCharacterPromptAppend === txt) return;
+        touchSceneFieldEdit(appState.curSession, scene, ['sceneCharacterPromptAppend'], '씬 추가 캐릭터 프롬프트');
+        scene.sceneCharacterPromptAppend = txt;
+      }}
+      sceneCharacterUCAppend={scene.sceneCharacterUCAppend}
+      onSceneCharacterUCAppendChange={(txt) => {
+        if (scene.sceneCharacterUCAppend === txt) return;
+        touchSceneFieldEdit(appState.curSession, scene, ['sceneCharacterUCAppend'], '씬 추가 캐릭터 네거티브');
+        scene.sceneCharacterUCAppend = txt;
+      }}
       keyboardCompact={focusMode}
       sceneSeed={scene.sceneSeed}
       onSceneSeedChange={(seed) => {

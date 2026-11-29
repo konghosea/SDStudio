@@ -534,6 +534,9 @@ export const createSDPrompts = async (
         );
       }
 
+      // 씬 초상위 프롬프트는 이지 모드 재배열 뒤에도 맨 앞에 둔다.
+      front = toPARR(scene.sceneSuperPrompt ?? '').concat(front);
+
       // 추가 프롬프트 (2026-07-18): 상위(및 이지 모드 캐릭터 태그 재배열) 뒤,
       // 중위(씬 전용) 앞에 삽입 — 조합 순서 = 상위→추가→중위→하위.
       // 세션(프로젝트) 귀속 필드로 프리셋 구조에는 저장되지 않는다.
