@@ -2,6 +2,8 @@ name: Build Windows Portable
 
 on:
   workflow_dispatch:
+  push:
+    branches: ['feature/v5.9.0-custom']
   release:
     types: [published]
 
@@ -42,6 +44,9 @@ jobs:
 
       - name: Install electron-builder app deps
         run: npx electron-builder install-app-deps
+
+      - name: Test custom scene features
+        run: npm test -- --runInBand src/renderer/models/__tests__/combinationEnumerate.test.ts src/renderer/models/__tests__/sceneCharacterPrompts.test.ts src/renderer/models/__tests__/sceneSeedGroups.test.ts
 
       - name: Build application
         run: npm run build
